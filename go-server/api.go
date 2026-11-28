@@ -387,6 +387,9 @@ func setStaticContentTypeAndCache(w http.ResponseWriter, cleanPath string) {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	} else if cleanPath == "index.html" || cleanPath == "app-config.json" || ext == ".apk" {
 		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+		w.Header().Set("Pragma", "no-cache")
+		w.Header().Set("Expires", "0")
+		w.Header().Set("CDN-Cache-Control", "no-store")
 	} else {
 		w.Header().Set("Cache-Control", "public, max-age=3600")
 	}
@@ -2470,17 +2473,19 @@ func setupRoutes(h *Hub, tm *TelegramManager) http.Handler {
 			cleanPath = "index.html"
 		}
 
-		if f, err := rootFS.Open(cleanPath); err == nil {
-			info, stErr := f.Stat()
-			_ = f.Close()
-			if stErr == nil && !info.IsDir() {
-				setStaticContentTypeAndCache(w, cleanPath)
-				fileServer.ServeHTTP(w, r)
-				return
+		if cleanPath != "index.html" {
+			if f, err := rootFS.Open(cleanPath); err == nil {
+				info, stErr := f.Stat()
+				_ = f.Close()
+				if stErr == nil && !info.IsDir() {
+					setStaticContentTypeAndCache(w, cleanPath)
+					fileServer.ServeHTTP(w, r)
+					return
+				}
 			}
 		}
 
-		// SPA Fallback -> index.html (never cached)
+		// index.html & SPA Fallback -> serve directly without Last-Modified/304/301 caching
 		if idxFile, err := rootFS.Open("index.html"); err == nil {
 			data, readErr := io.ReadAll(idxFile)
 			_ = idxFile.Close()

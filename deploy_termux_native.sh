@@ -399,6 +399,7 @@ if [ "$RESTART_ALL" = false ] && tmux has-session -t chess-native 2>/dev/null &&
       [ -n "$STILL_PID" ] && kill -9 $STILL_PID 2>/dev/null || true
     fi
   fi
+  pkill -f 'mingju-single-app' 2>/dev/null || true
   if tmux list-windows -t chess-native -F '#{window_name}' 2>/dev/null | grep -qx 'server'; then
     tmux respawn-window -k -t chess-native:server "bash \"$SCRIPT_DIR/.run_termux_server.sh\"" 2>/dev/null || true
   else
@@ -409,6 +410,7 @@ else
     OLD_PID=$(lsof -t -i:"$PORT" 2>/dev/null || true)
     [ -n "$OLD_PID" ] && kill -9 $OLD_PID 2>/dev/null || true
   fi
+  pkill -f 'mingju-single-app' 2>/dev/null || true
   tmux kill-session -t chess-native 2>/dev/null || true
   tmux new-session -d -s chess-native -n server "bash \"$SCRIPT_DIR/.run_termux_server.sh\""
   tmux new-window -t chess-native -n tunnel "bash \"$SCRIPT_DIR/.run_termux_tunnel.sh\""
@@ -422,8 +424,9 @@ for _try in 1 2 3 4 5; do
   fi
   sleep 1
 done
+ACTIVE_BUNDLE=$(grep -oE 'index-[A-Za-z0-9_-]+\.js' dist/index.html 2>/dev/null | head -n 1 || echo "unknown")
 if [ "$HEALTH_OK" = true ]; then
-  echo -e "${GREEN}  -> 本地 Go 服务健康检查通过 (http://127.0.0.1:${PORT}/api/health)${NC}"
+  echo -e "${GREEN}  -> 本地 Go 服务健康检查通过 (http://127.0.0.1:${PORT}/api/health · 当前前端包: ${ACTIVE_BUNDLE})${NC}"
 else
   echo -e "${RED}  -> [警告] 端口 ${PORT} 尚未检测到健康响应，请查看服务端输出:${NC}"
   tmux capture-pane -pt chess-native:server -S -15 2>/dev/null || true
@@ -433,6 +436,7 @@ LAN_IP=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{print $7}' | head -n 1 || t
 
 echo -e "\n${GREEN}==================================================================${NC}"
 echo -e "${GREEN}  🎉 国粹棋牌 (纯 Go 单体全栈) 已在 Termux 部署/增量更新完成！${NC}"
+echo -e "${GREEN}  📦 当前前端静态包: ${ACTIVE_BUNDLE}${NC}"
 echo -e "${GREEN}  📱 手机本机访问:   http://127.0.0.1:${PORT}${NC}"
 echo -e "${GREEN}  🏠 局域网直连对战: http://${LAN_IP:-192.168.1.x}:${PORT}${NC}"
 echo -e "${AMBER}  🛠️ 日常守护与更新指令:${NC}"

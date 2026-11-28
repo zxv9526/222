@@ -288,6 +288,7 @@ if command -v lsof >/dev/null 2>&1; then
   OLD_PID=$(lsof -t -i:3000 2>/dev/null || true)
   [ -n "$OLD_PID" ] && kill -9 $OLD_PID 2>/dev/null || true
 fi
+pkill -f 'mingju-single-app' 2>/dev/null || true
 
 cat << 'EOF' > "$SCRIPT_DIR/.run_ubuntu_server.sh"
 #!/usr/bin/env bash

@@ -397,6 +397,7 @@ else
     OLD_PID=$(lsof -t -i:"$PORT" 2>/dev/null || true)
     [ -n "$OLD_PID" ] && kill -9 $OLD_PID 2>/dev/null || true
   fi
+  pkill -f 'mingju-single-app' 2>/dev/null || true
   cat << 'EOF' > "$SCRIPT_DIR/.run_linux_guard.sh"
 #!/usr/bin/env bash
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -412,10 +413,12 @@ EOF
   DAEMON_MODE="nohup 守护进程 (日志: ${SCRIPT_DIR}/go-server.log)"
 fi
 
+ACTIVE_BUNDLE=$(grep -oE 'index-[A-Za-z0-9_-]+\.js' dist/index.html 2>/dev/null | head -n 1 || echo "unknown")
 LAN_IP=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{print $7}' | head -n 1 || hostname -I | awk '{print $1}')
 
 echo -e "\n${GREEN}==================================================================${NC}"
 echo -e "${GREEN}  🎉 国粹棋牌 (纯 Go 单体全栈) 已在 Linux 完成部署/增量更新！${NC}"
+echo -e "${GREEN}  📦 当前前端静态包: ${ACTIVE_BUNDLE}${NC}"
 echo -e "${GREEN}  ⚙️  运行守护方式: ${DAEMON_MODE}${NC}"
 echo -e "${GREEN}  🖥️  本机访问地址: http://127.0.0.1:${PORT}${NC}"
 echo -e "${GREEN}  🏠 局域网访问:   http://${LAN_IP:-192.168.1.x}:${PORT}${NC}"
