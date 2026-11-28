@@ -409,13 +409,8 @@ LimitNOFILE=65536
 [Install]
 WantedBy=multi-user.target
 EOF
-  if command -v lsof >/dev/null 2>&1; then
-    OLD_PID=$(lsof -t -i:"$PORT" 2>/dev/null || true)
-    if [ -n "$OLD_PID" ]; then
-      $SUDO kill $OLD_PID 2>/dev/null || true
-      sleep 1
-    fi
-  fi
+  $SUDO systemctl stop guocui-chess 2>/dev/null || true
+  stop_existing_server "$PORT"
   $SUDO systemctl daemon-reload
   $SUDO systemctl enable guocui-chess >/dev/null 2>&1 || true
   $SUDO systemctl restart guocui-chess

@@ -2462,7 +2462,15 @@ func setupRoutes(h *Hub, tm *TelegramManager) http.Handler {
 		return stErr == nil && !info.IsDir()
 	}
 	resolveRootFS := func() fs.FS {
-		for _, candidate := range []string{"dist", "../dist", "go-server/dist"} {
+		candidates := []string{"dist", "../dist", "go-server/dist"}
+		if exePath, exeErr := os.Executable(); exeErr == nil {
+			exeDir := filepath.Dir(exePath)
+			candidates = append(candidates,
+				filepath.Join(exeDir, "dist"),
+				filepath.Join(exeDir, "..", "dist"),
+			)
+		}
+		for _, candidate := range candidates {
 			if info, err := os.Stat(filepath.Join(candidate, "index.html")); err == nil && !info.IsDir() {
 				return os.DirFS(candidate)
 			}
