@@ -240,12 +240,11 @@ fi
 if [ "$NEED_DIST_CHECK" = true ]; then
   REMOTE_URL=$(git config --get remote.origin.url 2>/dev/null || true)
   REPO_SLUG=""
-  if [[ "$REMOTE_URL" =~ github\.com[:/]([^/]+/[^/]+?)(\.git)?$ ]]; then
-    REPO_SLUG="${BASH_REMATCH[1]}"
-    REPO_SLUG="${REPO_SLUG%.git}"
+  if echo "$REMOTE_URL" | grep -q "github.com"; then
+    REPO_SLUG=$(echo "$REMOTE_URL" | sed -E 's#.*github\.com[:/]([^/]+/[^/]+)(\.git)?$#\1#' | tr -d '[:space:]')
   fi
   DIST_UPDATED=false
-  if [ -n "$REPO_SLUG" ]; then
+  if [ -n "$REPO_SLUG" ] && [ "$REPO_SLUG" != "$REMOTE_URL" ]; then
     DL_URL="https://github.com/${REPO_SLUG}/releases/download/dist-latest/dist.tar.gz"
     REMOTE_ETAG=$(curl -fsSLI --connect-timeout 8 --max-time 15 "$DL_URL" 2>/dev/null | awk 'tolower($1)=="etag:"{print $2}' | tr -d '\r' | tail -n 1 || true)
     SAVED_ETAG=""

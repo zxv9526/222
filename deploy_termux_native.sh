@@ -206,13 +206,12 @@ fi
 if [ "$NEED_DIST_CHECK" = true ]; then
   REMOTE_URL=$(git config --get remote.origin.url 2>/dev/null || true)
   REPO_SLUG=""
-  if [[ "$REMOTE_URL" =~ github\.com[:/]([^/]+/[^/]+?)(\.git)?$ ]]; then
-    REPO_SLUG="${BASH_REMATCH[1]}"
-    REPO_SLUG="${REPO_SLUG%.git}"
+  if echo "$REMOTE_URL" | grep -q "github.com"; then
+    REPO_SLUG=$(echo "$REMOTE_URL" | sed -E 's#.*github\.com[:/]([^/]+/[^/]+)(\.git)?$#\1#' | tr -d '[:space:]')
   fi
 
   DIST_UPDATED=false
-  if [ -n "$REPO_SLUG" ]; then
+  if [ -n "$REPO_SLUG" ] && [ "$REPO_SLUG" != "$REMOTE_URL" ]; then
     DL_URL="https://github.com/${REPO_SLUG}/releases/download/dist-latest/dist.tar.gz"
     REMOTE_ETAG=$(curl -fsSLI --connect-timeout 8 --max-time 15 "$DL_URL" 2>/dev/null | awk 'tolower($1)=="etag:"{print $2}' | tr -d '\r' | tail -n 1 || true)
     SAVED_ETAG=""
@@ -221,8 +220,6 @@ if [ "$NEED_DIST_CHECK" = true ]; then
     if [ "$UPDATE_DIST" = false ] && [ "$FRONTEND_SOURCE_CHANGED" = false ] && [ "$PREBUILT_CHANGED" = false ] && [ -f "dist/index.html" ] && [ -n "$REMOTE_ETAG" ] && [ "$REMOTE_ETAG" = "$SAVED_ETAG" ]; then
       echo -e "${AMBER}  -> 远端 dist-latest 发布包版本与本地一致 (ETag 未变更)，跳过重复下载。${NC}"
       DIST_UPDATED=true
-    elif [ "$UPDATE_DIST" = false ] && [ "$FRONTEND_SOURCE_CHANGED" = true ] && [ -n "$REMOTE_ETAG" ] && [ "$REMOTE_ETAG" = "$SAVED_ETAG" ]; then
-      echo -e "${AMBER}  -> 远端 dist-latest ETag 尚未更新，优先采用本地构建或仓库预编译包覆盖旧产物...${NC}"
     else
       echo -e "${AMBER}  -> 正在检查并下载最新前端静态包 dist.tar.gz...${NC}"
       rm -f dist.tar.gz
@@ -246,20 +243,12 @@ if [ "$NEED_DIST_CHECK" = true ]; then
         DIST_UPDATED=true
       else
         rm -f dist.tar.gz
-        echo -e "${AMBER}  -> 远端 dist-latest 暂不可用（可能为私有仓库、Actions 尚未发布或首次推送），启用本地兜底覆盖...${NC}"
       fi
     fi
   fi
 
   if [ "$DIST_UPDATED" = false ]; then
-    if command -v npm >/dev/null 2>&1; then
-      echo -e "${AMBER}  -> 检测到本地 npm，执行 Vite 构建覆盖旧产物...${NC}"
-      [ ! -d "node_modules" ] && npm install --no-audit --no-fund
-      rm -rf dist
-      npx vite build
-      mkdir -p dist
-      printf '%s' "$CURRENT_FRONTEND_HASH" > dist/.frontend-hash
-    elif [ -f "prebuilt/dist-core.tar.gz" ] && tar -tzf prebuilt/dist-core.tar.gz >/dev/null 2>&1; then
+    if [ -f "prebuilt/dist-core.tar.gz" ] && tar -tzf prebuilt/dist-core.tar.gz >/dev/null 2>&1; then
       rm -rf dist
       mkdir -p dist
       tar -xzf prebuilt/dist-core.tar.gz
@@ -268,13 +257,37 @@ if [ "$NEED_DIST_CHECK" = true ]; then
       fi
       printf '%s' "$CURRENT_FRONTEND_HASH" > dist/.frontend-hash
       [ -n "$CURRENT_PREBUILT_HASH" ] && printf '%s' "$CURRENT_PREBUILT_HASH" > dist/.prebuilt-hash
-      echo -e "${GREEN}  -> 已启用仓库内置预编译前端包 prebuilt/dist-core.tar.gz + public/ 覆盖旧产物（零 Node.js）！${NC}"
+      echo -e "${GREEN}  -> 已启用仓库内置预编译前端包 prebuilt/dist-core.tar.gz + public/ 覆盖旧产物（零 Node.js 依赖，完美避免手机端编译崩溃）！${NC}"
+      DIST_UPDATED=true
     elif [ -f "dist/index.html" ] && [ "$UPDATE_DIST" = false ] && [ "$FRONTEND_SOURCE_CHANGED" = false ]; then
       echo -e "${GREEN}  -> 保留本地已有 dist/index.html${NC}"
+      DIST_UPDATED=true
     elif [ -f "go-server/dist/index.html" ]; then
       rm -rf dist && mkdir -p dist
       cp -r go-server/dist/. dist/
       echo -e "${AMBER}  -> [回退] 从 go-server/dist 恢复前端静态资源${NC}"
+      DIST_UPDATED=true
+    elif command -v npm >/dev/null 2>&1; then
+      echo -e "${AMBER}  -> 尝试使用本地 npm 执行 Vite 构建...${NC}"
+      set +e
+      [ ! -d "node_modules" ] && npm install --no-audit --no-fund
+      rm -rf dist && npx vite build
+      BUILD_RES=$?
+      set -e
+      if [ $BUILD_RES -eq 0 ] && [ -f "dist/index.html" ]; then
+        mkdir -p dist
+        printf '%s' "$CURRENT_FRONTEND_HASH" > dist/.frontend-hash
+        DIST_UPDATED=true
+      else
+        echo -e "${RED}  -> [警告] npm 编译失败或因移动端架构崩溃，回退解压内置预编译包 prebuilt/dist-core.tar.gz...${NC}"
+        rm -rf dist && mkdir -p dist
+        if [ -f "prebuilt/dist-core.tar.gz" ]; then
+          tar -xzf prebuilt/dist-core.tar.gz
+          [ -d "public" ] && cp -r public/. dist/
+          printf '%s' "$CURRENT_FRONTEND_HASH" > dist/.frontend-hash
+          DIST_UPDATED=true
+        fi
+      fi
     fi
   fi
 else
