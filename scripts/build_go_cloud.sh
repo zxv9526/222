@@ -9,13 +9,17 @@ fi
 
 # 2. Check or download Go if not present
 if ! command -v go >/dev/null 2>&1; then
-  echo "Go not found in container. Downloading Go 1.22.5 linux-amd64..."
-  mkdir -p .go
-  if [ ! -f ".go/go.tar.gz" ]; then
-    curl -L -o .go/go.tar.gz https://dl.google.com/go/go1.22.5.linux-amd64.tar.gz
+  if [ -x "$(pwd)/.go/go/bin/go" ]; then
+    export PATH="$(pwd)/.go/go/bin:$PATH"
+  else
+    echo "Go not found in container. Downloading Go 1.22.5 linux-amd64..."
+    mkdir -p .go
+    if [ ! -f ".go/go.tar.gz" ]; then
+      curl -L -o .go/go.tar.gz https://dl.google.com/go/go1.22.5.linux-amd64.tar.gz
+    fi
+    tar -C .go -xzf .go/go.tar.gz
+    export PATH="$(pwd)/.go/go/bin:$PATH"
   fi
-  tar -C .go -xzf .go/go.tar.gz
-  export PATH="$(pwd)/.go/go/bin:$PATH"
 else
   export PATH="$(go env GOBIN):$(dirname $(which go)):$PATH"
 fi

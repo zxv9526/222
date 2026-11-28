@@ -180,11 +180,27 @@ CURRENT_FRONTEND_HASH=$(compute_frontend_hash)
 SAVED_FRONTEND_HASH=""
 [ -f "dist/.frontend-hash" ] && SAVED_FRONTEND_HASH=$(cat "dist/.frontend-hash" 2>/dev/null || true)
 
+CURRENT_PREBUILT_HASH=""
+[ -f "prebuilt/dist-core.tar.gz" ] && CURRENT_PREBUILT_HASH=$(calc_text_hash < "prebuilt/dist-core.tar.gz")
+SAVED_PREBUILT_HASH=""
+[ -f "dist/.prebuilt-hash" ] && SAVED_PREBUILT_HASH=$(cat "dist/.prebuilt-hash" 2>/dev/null || true)
+
+FRONTEND_SOURCE_CHANGED=false
+if [ -n "$SAVED_FRONTEND_HASH" ] && [ "$CURRENT_FRONTEND_HASH" != "$SAVED_FRONTEND_HASH" ]; then
+  FRONTEND_SOURCE_CHANGED=true
+elif [ -z "$SAVED_FRONTEND_HASH" ] && [ -f "dist/index.html" ]; then
+  NEWER_SRC=$(find index.html vite.config.ts server_url.txt src public -type f -newer dist/index.html 2>/dev/null | head -n 1 || true)
+  [ -n "$NEWER_SRC" ] && FRONTEND_SOURCE_CHANGED=true
+fi
+
+PREBUILT_CHANGED=false
+if [ -n "$CURRENT_PREBUILT_HASH" ] && [ "$CURRENT_PREBUILT_HASH" != "$SAVED_PREBUILT_HASH" ]; then
+  PREBUILT_CHANGED=true
+fi
+
 NEED_DIST_CHECK=false
-if [ "$UPDATE_DIST" = true ] || [ ! -f "dist/index.html" ]; then
-  NEED_DIST_CHECK=true
-elif [ -n "$SAVED_FRONTEND_HASH" ] && [ "$CURRENT_FRONTEND_HASH" != "$SAVED_FRONTEND_HASH" ]; then
-  echo -e "${AMBER}  -> 检测到前端源码较上次部署有更新，检查远端 dist.tar.gz...${NC}"
+if [ "$UPDATE_DIST" = true ] || [ ! -f "dist/index.html" ] || [ "$FRONTEND_SOURCE_CHANGED" = true ] || [ "$PREBUILT_CHANGED" = true ]; then
+  [ "$FRONTEND_SOURCE_CHANGED" = true ] && echo -e "${AMBER}  -> 检测到前端源码较上次部署有更新，准备覆盖旧静态产物...${NC}"
   NEED_DIST_CHECK=true
 fi
 
@@ -202,9 +218,11 @@ if [ "$NEED_DIST_CHECK" = true ]; then
     SAVED_ETAG=""
     [ -f "dist/.release-etag" ] && SAVED_ETAG=$(cat "dist/.release-etag" 2>/dev/null || true)
 
-    if [ "$UPDATE_DIST" = false ] && [ -f "dist/index.html" ] && [ -n "$REMOTE_ETAG" ] && [ "$REMOTE_ETAG" = "$SAVED_ETAG" ]; then
+    if [ "$UPDATE_DIST" = false ] && [ "$FRONTEND_SOURCE_CHANGED" = false ] && [ -f "dist/index.html" ] && [ -n "$REMOTE_ETAG" ] && [ "$REMOTE_ETAG" = "$SAVED_ETAG" ]; then
       echo -e "${AMBER}  -> 远端 dist-latest 版本与本地一致 (ETag 未变更)，跳过下载${NC}"
       DIST_UPDATED=true
+    elif [ "$UPDATE_DIST" = false ] && [ "$FRONTEND_SOURCE_CHANGED" = true ] && [ -n "$REMOTE_ETAG" ] && [ "$REMOTE_ETAG" = "$SAVED_ETAG" ]; then
+      echo -e "${AMBER}  -> 远端 dist-latest ETag 尚未更新，改用本地构建或内置更新包覆盖旧产物...${NC}"
     else
       echo -e "${AMBER}  -> 正在下载最新前端静态包 dist.tar.gz...${NC}"
       rm -f dist.tar.gz
@@ -224,27 +242,21 @@ if [ "$NEED_DIST_CHECK" = true ]; then
         mkdir -p dist
         printf '%s' "$CURRENT_FRONTEND_HASH" > dist/.frontend-hash
         [ -n "$REMOTE_ETAG" ] && printf '%s' "$REMOTE_ETAG" > dist/.release-etag
-        echo -e "${GREEN}  -> 前端静态包 dist.tar.gz 下载解压完成${NC}"
+        echo -e "${GREEN}  -> 前端静态包 dist.tar.gz 下载解压覆盖完成${NC}"
         DIST_UPDATED=true
       else
         rm -f dist.tar.gz
-        echo -e "${AMBER}  -> 未能下载远端 dist.tar.gz，检查本地打包/内置预编译资源...${NC}"
+        echo -e "${AMBER}  -> 未能下载远端 dist.tar.gz，检查本地构建/内置预编译资源...${NC}"
       fi
     fi
   fi
 
   if [ "$DIST_UPDATED" = false ]; then
-    if [ -f "dist/index.html" ] && [ "$UPDATE_DIST" = false ]; then
-      echo -e "${GREEN}  -> 保留本地已有 dist/index.html${NC}"
-    elif [ -f "go-server/dist/index.html" ]; then
-      mkdir -p dist
-      cp -r go-server/dist/. dist/
-      printf '%s' "$CURRENT_FRONTEND_HASH" > dist/.frontend-hash
-      echo -e "${GREEN}  -> 已从 go-server/dist 恢复前端静态资源${NC}"
-    elif command -v npm >/dev/null 2>&1; then
-      echo -e "${AMBER}  -> 检测到本地存在 npm，执行前端 Vite 构建...${NC}"
-      npm install --no-audit --no-fund
-      npm run build
+    if command -v npm >/dev/null 2>&1; then
+      echo -e "${AMBER}  -> 检测到本地存在 npm，重新执行前端 Vite 构建覆盖旧产物...${NC}"
+      [ ! -d "node_modules" ] && npm install --no-audit --no-fund
+      rm -rf dist
+      npx vite build
       mkdir -p dist
       printf '%s' "$CURRENT_FRONTEND_HASH" > dist/.frontend-hash
     elif [ -f "prebuilt/dist-core.tar.gz" ] && tar -tzf prebuilt/dist-core.tar.gz >/dev/null 2>&1; then
@@ -253,7 +265,14 @@ if [ "$NEED_DIST_CHECK" = true ]; then
       tar -xzf prebuilt/dist-core.tar.gz
       [ -d "public" ] && cp -r public/. dist/
       printf '%s' "$CURRENT_FRONTEND_HASH" > dist/.frontend-hash
-      echo -e "${GREEN}  -> 已启用仓库内置预编译前端包 prebuilt/dist-core.tar.gz + public/ 资源${NC}"
+      [ -n "$CURRENT_PREBUILT_HASH" ] && printf '%s' "$CURRENT_PREBUILT_HASH" > dist/.prebuilt-hash
+      echo -e "${GREEN}  -> 已启用仓库内置预编译前端包 prebuilt/dist-core.tar.gz + public/ 覆盖旧产物${NC}"
+    elif [ -f "dist/index.html" ] && [ "$UPDATE_DIST" = false ] && [ "$FRONTEND_SOURCE_CHANGED" = false ]; then
+      echo -e "${GREEN}  -> 保留本地已有 dist/index.html${NC}"
+    elif [ -f "go-server/dist/index.html" ]; then
+      rm -rf dist && mkdir -p dist
+      cp -r go-server/dist/. dist/
+      echo -e "${AMBER}  -> [回退] 仅当无新构建源时从 go-server/dist 恢复静态资源${NC}"
     fi
   fi
 else

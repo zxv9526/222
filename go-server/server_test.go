@@ -28,6 +28,16 @@ func withTempWorkspace(t *testing.T) string {
 	return tmpDir
 }
 
+func newIsolatedTestStorage(t *testing.T) *StorageManager {
+	t.Helper()
+	withTempWorkspace(t)
+	sm := newStorageManager()
+	t.Cleanup(func() {
+		_ = sm.FlushSync()
+	})
+	return sm
+}
+
 func TestLoadEnvFilePrecedence(t *testing.T) {
 	tmp := withTempWorkspace(t)
 	homeDir := filepath.Join(tmp, "fakehome")
@@ -57,10 +67,8 @@ func TestLoadEnvFilePrecedence(t *testing.T) {
 }
 
 func TestHealthAuthAndCORS(t *testing.T) {
-	withTempWorkspace(t)
+	sm := newIsolatedTestStorage(t)
 	t.Setenv("ADMIN_API_SECRET", "test-admin-secret")
-
-	sm := newStorageManager()
 	bm := newBookingManager(sm)
 	hub := newHub(sm, bm)
 	tm := newTelegramManager()
@@ -145,8 +153,7 @@ func TestHealthAuthAndCORS(t *testing.T) {
 }
 
 func TestVoiceCORSAndSceneSwitchAutoHost(t *testing.T) {
-	withTempWorkspace(t)
-	sm := newStorageManager()
+	sm := newIsolatedTestStorage(t)
 	bm := newBookingManager(sm)
 	hub := newHub(sm, bm)
 	tm := newTelegramManager()
@@ -317,7 +324,7 @@ func TestBookingShanghaiTimezone(t *testing.T) {
 }
 
 func TestTelegramWebhookDirectMultipartTxtFallback(t *testing.T) {
-	_ = withTempWorkspace(t)
+	sm := newIsolatedTestStorage(t)
 	if err := os.MkdirAll("data", 0755); err != nil {
 		t.Fatalf("mkdir data: %v", err)
 	}
@@ -332,8 +339,7 @@ func TestTelegramWebhookDirectMultipartTxtFallback(t *testing.T) {
 	if err := os.WriteFile(".env", []byte(fmt.Sprintf("TELEGRAM_BOT_TOKEN=\"123456:ABC-DEF1234abcd\"\nTELEGRAM_API_BASE=\"%s\"\nADMIN_USERNAMES=\"adminboss\"\n", failingTG.URL)), 0600); err != nil {
 		t.Fatalf("write env: %v", err)
 	}
-
-	sm := newStorageManager()
+	sm.loadEnvFile()
 	_ = sm.WithDBWrite(func(db *DatabaseSchema) bool {
 		db.Profiles["u-1"] = &UserProfile{
 			ID:       "u-1",
@@ -421,8 +427,7 @@ func makeTestCard(id string, rank int, suit string) Card {
 }
 
 func TestBooking0600GraceAfterPartialCarriageSettlement(t *testing.T) {
-	withTempWorkspace(t)
-	sm := newStorageManager()
+	sm := newIsolatedTestStorage(t)
 	_ = sm.WithDBWrite(func(db *DatabaseSchema) bool {
 		db.Profiles["u-bk-1"] = &UserProfile{ID: "u-bk-1", Name: "预约测试", Phone: "13800138999", Coins: 5000, Rating: 1500, Level: 3}
 		return true
@@ -751,8 +756,7 @@ func TestShisanshuiTwoDeckSpecialHandsAndTimer(t *testing.T) {
 }
 
 func TestWsSessionAuthAndRoomSanitization(t *testing.T) {
-	withTempWorkspace(t)
-	sm := newStorageManager()
+	sm := newIsolatedTestStorage(t)
 	_ = sm.WithDBWrite(func(db *DatabaseSchema) bool {
 		db.Profiles["u-auth-1"] = &UserProfile{
 			ID:           "u-auth-1",
@@ -838,7 +842,7 @@ func TestWsSessionAuthAndRoomSanitization(t *testing.T) {
 }
 
 func TestRoomCapacityAndMidGameJoinProtection(t *testing.T) {
-	sm := newStorageManager()
+	sm := newIsolatedTestStorage(t)
 	bm := newBookingManager(sm)
 	hub := newHub(sm, bm)
 	_ = sm.WithDBWrite(func(db *DatabaseSchema) bool {
@@ -866,8 +870,8 @@ func TestRoomCapacityAndMidGameJoinProtection(t *testing.T) {
 	}
 	hub.roomMu.Lock()
 	hub.sceneRooms["MJ-1"] = rMahjong
-	stats := hub.getSceneWaitingStats()
 	hub.roomMu.Unlock()
+	stats := hub.getSceneWaitingStats()
 
 	stMJ := stats["standard-6"]
 	if stMJ == nil || !stMJ.IsInGame || stMJ.IsJoinable || stMJ.WaitingCount != 0 {
@@ -891,8 +895,8 @@ func TestRoomCapacityAndMidGameJoinProtection(t *testing.T) {
 	}
 	hub.roomMu.Lock()
 	hub.sceneRooms["SSS-8"] = r8
-	stats8 := hub.getSceneWaitingStats()
 	hub.roomMu.Unlock()
+	stats8 := hub.getSceneWaitingStats()
 
 	st8 := stats8["eight-realtime"]
 	if st8 == nil || !st8.IsJoinable || st8.WaitingCount != 6 {
@@ -982,8 +986,7 @@ func TestMahjongMaTilesOverrideBackfill(t *testing.T) {
 }
 
 func TestWaitingRoom20MinAutoDissolveAndDisconnectCleanup(t *testing.T) {
-	withTempWorkspace(t)
-	sm := newStorageManager()
+	sm := newIsolatedTestStorage(t)
 	bm := newBookingManager(sm)
 	hub := newHub(sm, bm)
 

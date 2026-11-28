@@ -16,16 +16,24 @@ echo "=================================================================="
 
 # 1. 确保前端静态包是最新的
 cd "$ROOT_DIR"
+NEED_FRONTEND_BUILD=false
 if [ ! -d "dist" ] || [ ! -f "dist/index.html" ]; then
+  NEED_FRONTEND_BUILD=true
+else
+  NEWER_SRC=$(find index.html vite.config.ts server_url.txt src public -type f -newer dist/index.html 2>/dev/null | head -n 1 || true)
+  [ -n "$NEWER_SRC" ] && NEED_FRONTEND_BUILD=true
+fi
+
+if [ "$NEED_FRONTEND_BUILD" = true ]; then
   if command -v npm >/dev/null 2>&1; then
-    echo "[1/4] 正在使用 Vite 编译最新前端静态资源..."
-    npm run build
+    echo "[1/4] 正在使用 Vite 编译最新前端静态资源并覆盖旧产物..."
+    rm -rf dist && npx vite build
   elif [ -f "prebuilt/dist-core.tar.gz" ] && tar -tzf prebuilt/dist-core.tar.gz >/dev/null 2>&1; then
     echo "[1/4] 正在解压内置预编译前端包 prebuilt/dist-core.tar.gz + public/..."
     rm -rf dist && mkdir -p dist
     tar -xzf prebuilt/dist-core.tar.gz
     [ -d "public" ] && cp -r public/. dist/
-  else
+  elif [ ! -f "dist/index.html" ]; then
     echo "[错误] 未找到 dist/index.html 且本机未安装 npm，亦无 prebuilt/dist-core.tar.gz。"
     exit 1
   fi
