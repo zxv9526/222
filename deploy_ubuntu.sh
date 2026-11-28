@@ -288,7 +288,16 @@ if command -v lsof >/dev/null 2>&1; then
   OLD_PID=$(lsof -t -i:3000 2>/dev/null || true)
   [ -n "$OLD_PID" ] && kill -9 $OLD_PID 2>/dev/null || true
 fi
-pkill -f 'mingju-single-app' 2>/dev/null || true
+command -v pkill >/dev/null 2>&1 && { pkill -f 'mingju-single-app' 2>/dev/null || true; }
+command -v killall >/dev/null 2>&1 && { killall mingju-single-app 2>/dev/null || true; }
+for p in /proc/[0-9]*; do
+  [ -r "$p/cmdline" ] || continue
+  pid="${p##*/}"
+  [ "$pid" = "$$" ] && continue
+  if tr '\0' ' ' < "$p/cmdline" 2>/dev/null | grep -q 'mingju-single-app'; then
+    kill -9 "$pid" 2>/dev/null || true
+  fi
+done
 
 cat << 'EOF' > "$SCRIPT_DIR/.run_ubuntu_server.sh"
 #!/usr/bin/env bash
@@ -303,6 +312,13 @@ chmod +x "$SCRIPT_DIR/.run_ubuntu_server.sh"
 
 tmux kill-session -t chess-ubuntu 2>/dev/null || true
 tmux new-session -d -s chess-ubuntu -n server "bash \"$SCRIPT_DIR/.run_ubuntu_server.sh\""
+
+for _try in 1 2 3 4 5 6; do
+  if curl -fsS --connect-timeout 2 "http://127.0.0.1:3000/" 2>/dev/null | grep -q 'id="app"'; then
+    break
+  fi
+  sleep 1
+done
 
 LAN_IP=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{print $7}' | head -n 1 || hostname -I | awk '{print $1}')
 

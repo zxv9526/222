@@ -476,6 +476,7 @@ func setupRoutes(h *Hub, tm *TelegramManager) http.Handler {
 		sendJSON(w, http.StatusOK, map[string]interface{}{
 			"status":      "ok",
 			"engine":      "Go-Authoritative",
+			"pid":         os.Getpid(),
 			"onlineCount": online,
 			"uptimeSecs":  int64(time.Since(h.bootTime).Seconds()),
 			"timestamp":   nowMs(),
@@ -2442,22 +2443,36 @@ func setupRoutes(h *Hub, tm *TelegramManager) http.Handler {
 	registerTelegramRoutes(mux, h, tm)
 
 	// =========================================================================
-	// 10. Static Files & Embedded SPA Fallback (./dist -> ../dist -> embed)
+	// 10. Static Files & Embedded SPA Fallback (./dist -> ../dist -> go-server/dist -> embed)
 	// =========================================================================
-	var rootFS fs.FS
-	if info, err := os.Stat(filepath.Join("dist", "index.html")); err == nil && !info.IsDir() {
-		rootFS = os.DirFS("dist")
-	} else if info, err := os.Stat(filepath.Join("..", "dist", "index.html")); err == nil && !info.IsDir() {
-		rootFS = os.DirFS("../dist")
-	} else {
-		if sub, err := fs.Sub(embeddedDistFS, "dist"); err == nil {
-			rootFS = sub
-		} else {
-			rootFS = embeddedDistFS
+	embeddedSubFS, subErr := fs.Sub(embeddedDistFS, "dist")
+	if subErr != nil {
+		embeddedSubFS = embeddedDistFS
+	}
+	hasIndexHTML := func(fsys fs.FS) bool {
+		if fsys == nil {
+			return false
 		}
+		f, err := fsys.Open("index.html")
+		if err != nil {
+			return false
+		}
+		info, stErr := f.Stat()
+		_ = f.Close()
+		return stErr == nil && !info.IsDir()
+	}
+	resolveRootFS := func() fs.FS {
+		for _, candidate := range []string{"dist", "../dist", "go-server/dist"} {
+			if info, err := os.Stat(filepath.Join(candidate, "index.html")); err == nil && !info.IsDir() {
+				return os.DirFS(candidate)
+			}
+		}
+		if hasIndexHTML(embeddedSubFS) {
+			return embeddedSubFS
+		}
+		return nil
 	}
 
-	fileServer := http.FileServer(http.FS(rootFS))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/ws" {
 			http.NotFound(w, r)
@@ -2468,35 +2483,53 @@ func setupRoutes(h *Hub, tm *TelegramManager) http.Handler {
 			return
 		}
 
+		rootFS := resolveRootFS()
+		if rootFS == nil {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("Frontend dist/index.html missing. Run npm run build or ./deploy_termux_native.sh --update-dist --force-build.\n"))
+			return
+		}
+
 		cleanPath := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(r.URL.Path)), "/")
 		if cleanPath == "" || cleanPath == "." {
 			cleanPath = "index.html"
 		}
 
 		if cleanPath != "index.html" {
-			if f, err := rootFS.Open(cleanPath); err == nil {
-				info, stErr := f.Stat()
-				_ = f.Close()
-				if stErr == nil && !info.IsDir() {
-					setStaticContentTypeAndCache(w, cleanPath)
-					fileServer.ServeHTTP(w, r)
-					return
+			for _, fsys := range []fs.FS{rootFS, embeddedSubFS} {
+				if fsys == nil {
+					continue
+				}
+				if f, err := fsys.Open(cleanPath); err == nil {
+					info, stErr := f.Stat()
+					_ = f.Close()
+					if stErr == nil && !info.IsDir() {
+						setStaticContentTypeAndCache(w, cleanPath)
+						http.FileServer(http.FS(fsys)).ServeHTTP(w, r)
+						return
+					}
 				}
 			}
 		}
 
 		// index.html & SPA Fallback -> serve directly without Last-Modified/304/301 caching
-		if idxFile, err := rootFS.Open("index.html"); err == nil {
-			data, readErr := io.ReadAll(idxFile)
-			_ = idxFile.Close()
-			if readErr == nil {
-				setStaticContentTypeAndCache(w, "index.html")
-				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write(data)
-				return
+		for _, fsys := range []fs.FS{rootFS, embeddedSubFS} {
+			if fsys == nil {
+				continue
+			}
+			if idxFile, err := fsys.Open("index.html"); err == nil {
+				data, readErr := io.ReadAll(idxFile)
+				_ = idxFile.Close()
+				if readErr == nil {
+					setStaticContentTypeAndCache(w, "index.html")
+					w.WriteHeader(http.StatusOK)
+					_, _ = w.Write(data)
+					return
+				}
 			}
 		}
-		fileServer.ServeHTTP(w, r)
+		http.NotFound(w, r)
 	})
 
 	// Universal CORS & Preflight wrapper

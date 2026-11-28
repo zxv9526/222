@@ -85,6 +85,39 @@ read_port_from_env() {
   echo "${port:-3000}"
 }
 
+stop_existing_server() {
+  local port="$1"
+  local pids=""
+  if command -v lsof >/dev/null 2>&1; then
+    pids=$(lsof -t -i:"$port" 2>/dev/null || true)
+    if [ -n "$pids" ]; then
+      $SUDO kill $pids 2>/dev/null || kill $pids 2>/dev/null || true
+      sleep 1
+      pids=$(lsof -t -i:"$port" 2>/dev/null || true)
+      [ -n "$pids" ] && { $SUDO kill -9 $pids 2>/dev/null || kill -9 $pids 2>/dev/null || true; }
+    fi
+  fi
+  command -v pkill >/dev/null 2>&1 && { pkill -f 'mingju-single-app' 2>/dev/null || true; }
+  command -v killall >/dev/null 2>&1 && { killall mingju-single-app 2>/dev/null || true; }
+  for p in /proc/[0-9]*; do
+    [ -r "$p/cmdline" ] || continue
+    local pid="${p##*/}"
+    [ "$pid" = "$$" ] && continue
+    if tr '\0' ' ' < "$p/cmdline" 2>/dev/null | grep -q 'mingju-single-app'; then
+      kill "$pid" 2>/dev/null || true
+    fi
+  done
+  sleep 1
+  for p in /proc/[0-9]*; do
+    [ -r "$p/cmdline" ] || continue
+    local pid="${p##*/}"
+    [ "$pid" = "$$" ] && continue
+    if tr '\0' ' ' < "$p/cmdline" 2>/dev/null | grep -q 'mingju-single-app'; then
+      kill -9 "$pid" 2>/dev/null || true
+    fi
+  done
+}
+
 version_ge_121() {
   local ver="$1"
   local major minor
@@ -393,11 +426,7 @@ else
     OLD_GUARD_PID=$(cat "$SCRIPT_DIR/.go_server.pid" 2>/dev/null || true)
     [ -n "$OLD_GUARD_PID" ] && kill "$OLD_GUARD_PID" 2>/dev/null || true
   fi
-  if command -v lsof >/dev/null 2>&1; then
-    OLD_PID=$(lsof -t -i:"$PORT" 2>/dev/null || true)
-    [ -n "$OLD_PID" ] && kill -9 $OLD_PID 2>/dev/null || true
-  fi
-  pkill -f 'mingju-single-app' 2>/dev/null || true
+  stop_existing_server "$PORT"
   cat << 'EOF' > "$SCRIPT_DIR/.run_linux_guard.sh"
 #!/usr/bin/env bash
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -413,8 +442,27 @@ EOF
   DAEMON_MODE="nohup 守护进程 (日志: ${SCRIPT_DIR}/go-server.log)"
 fi
 
+HEALTH_OK=false
+ROOT_OK=false
+for _try in 1 2 3 4 5 6; do
+  if curl -fsS --connect-timeout 2 "http://127.0.0.1:${PORT}/api/health" >/dev/null 2>&1; then
+    HEALTH_OK=true
+    if curl -fsS --connect-timeout 2 "http://127.0.0.1:${PORT}/" 2>/dev/null | grep -q 'id="app"'; then
+      ROOT_OK=true
+      break
+    fi
+  fi
+  sleep 1
+done
+
 ACTIVE_BUNDLE=$(grep -oE 'index-[A-Za-z0-9_-]+\.js' dist/index.html 2>/dev/null | head -n 1 || echo "unknown")
 LAN_IP=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{print $7}' | head -n 1 || hostname -I | awk '{print $1}')
+
+if [ "$HEALTH_OK" = true ] && [ "$ROOT_OK" = false ]; then
+  echo -e "${RED}  -> [警告] /api/health 正常，但 http://127.0.0.1:${PORT}/ 返回异常状态 ($(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:${PORT}/))！${NC}"
+elif [ "$HEALTH_OK" = false ]; then
+  echo -e "${RED}  -> [警告] 端口 ${PORT} 尚未检测到健康响应，请查看日志！${NC}"
+fi
 
 echo -e "\n${GREEN}==================================================================${NC}"
 echo -e "${GREEN}  🎉 国粹棋牌 (纯 Go 单体全栈) 已在 Linux 完成部署/增量更新！${NC}"

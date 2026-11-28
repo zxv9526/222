@@ -85,6 +85,39 @@ read_port_from_env() {
   echo "${port:-3000}"
 }
 
+stop_existing_server() {
+  local port="$1"
+  local pids=""
+  if command -v lsof >/dev/null 2>&1; then
+    pids=$(lsof -t -i:"$port" 2>/dev/null || true)
+    if [ -n "$pids" ]; then
+      kill $pids 2>/dev/null || true
+      sleep 1
+      pids=$(lsof -t -i:"$port" 2>/dev/null || true)
+      [ -n "$pids" ] && kill -9 $pids 2>/dev/null || true
+    fi
+  fi
+  command -v pkill >/dev/null 2>&1 && { pkill -f 'mingju-single-app' 2>/dev/null || true; }
+  command -v killall >/dev/null 2>&1 && { killall mingju-single-app 2>/dev/null || true; }
+  for p in /proc/[0-9]*; do
+    [ -r "$p/cmdline" ] || continue
+    local pid="${p##*/}"
+    [ "$pid" = "$$" ] && continue
+    if tr '\0' ' ' < "$p/cmdline" 2>/dev/null | grep -q 'mingju-single-app'; then
+      kill "$pid" 2>/dev/null || true
+    fi
+  done
+  sleep 1
+  for p in /proc/[0-9]*; do
+    [ -r "$p/cmdline" ] || continue
+    local pid="${p##*/}"
+    [ "$pid" = "$$" ] && continue
+    if tr '\0' ' ' < "$p/cmdline" 2>/dev/null | grep -q 'mingju-single-app'; then
+      kill -9 "$pid" 2>/dev/null || true
+    fi
+  done
+}
+
 echo -e "${AMBER}==================================================================${NC}"
 echo -e "${AMBER}  📱 Android Termux 纯 Go 单体全栈部署 (零 Node.js · 秒级编译)${NC}"
 echo -e "${AMBER}==================================================================${NC}"
@@ -390,43 +423,37 @@ NEW_TUNNEL_HASH=$(calc_text_hash < "$SCRIPT_DIR/.run_termux_tunnel.sh")
 
 if [ "$RESTART_ALL" = false ] && tmux has-session -t chess-native 2>/dev/null && [ "$OLD_TUNNEL_HASH" = "$NEW_TUNNEL_HASH" ]; then
   echo -e "${GREEN}  -> 检测到隧道会话已在运行，仅热重启 Go 单体后端服务（保持隧道不断线）...${NC}"
-  if command -v lsof >/dev/null 2>&1; then
-    OLD_PID=$(lsof -t -i:"$PORT" 2>/dev/null || true)
-    if [ -n "$OLD_PID" ]; then
-      kill $OLD_PID 2>/dev/null || true
-      sleep 1
-      STILL_PID=$(lsof -t -i:"$PORT" 2>/dev/null || true)
-      [ -n "$STILL_PID" ] && kill -9 $STILL_PID 2>/dev/null || true
-    fi
-  fi
-  pkill -f 'mingju-single-app' 2>/dev/null || true
+  stop_existing_server "$PORT"
   if tmux list-windows -t chess-native -F '#{window_name}' 2>/dev/null | grep -qx 'server'; then
     tmux respawn-window -k -t chess-native:server "bash \"$SCRIPT_DIR/.run_termux_server.sh\"" 2>/dev/null || true
   else
     tmux new-window -t chess-native -n server "bash \"$SCRIPT_DIR/.run_termux_server.sh\"" 2>/dev/null || true
   fi
 else
-  if command -v lsof >/dev/null 2>&1; then
-    OLD_PID=$(lsof -t -i:"$PORT" 2>/dev/null || true)
-    [ -n "$OLD_PID" ] && kill -9 $OLD_PID 2>/dev/null || true
-  fi
-  pkill -f 'mingju-single-app' 2>/dev/null || true
+  stop_existing_server "$PORT"
   tmux kill-session -t chess-native 2>/dev/null || true
   tmux new-session -d -s chess-native -n server "bash \"$SCRIPT_DIR/.run_termux_server.sh\""
   tmux new-window -t chess-native -n tunnel "bash \"$SCRIPT_DIR/.run_termux_tunnel.sh\""
 fi
 
 HEALTH_OK=false
-for _try in 1 2 3 4 5; do
+ROOT_OK=false
+for _try in 1 2 3 4 5 6; do
   if curl -fsS --connect-timeout 2 "http://127.0.0.1:${PORT}/api/health" >/dev/null 2>&1; then
     HEALTH_OK=true
-    break
+    if curl -fsS --connect-timeout 2 "http://127.0.0.1:${PORT}/" 2>/dev/null | grep -q 'id="app"'; then
+      ROOT_OK=true
+      break
+    fi
   fi
   sleep 1
 done
 ACTIVE_BUNDLE=$(grep -oE 'index-[A-Za-z0-9_-]+\.js' dist/index.html 2>/dev/null | head -n 1 || echo "unknown")
-if [ "$HEALTH_OK" = true ]; then
-  echo -e "${GREEN}  -> 本地 Go 服务健康检查通过 (http://127.0.0.1:${PORT}/api/health · 当前前端包: ${ACTIVE_BUNDLE})${NC}"
+if [ "$HEALTH_OK" = true ] && [ "$ROOT_OK" = true ]; then
+  echo -e "${GREEN}  -> 本地 Go 服务健康检查通过 (http://127.0.0.1:${PORT}/ · 当前前端包: ${ACTIVE_BUNDLE})${NC}"
+elif [ "$HEALTH_OK" = true ]; then
+  echo -e "${RED}  -> [警告] /api/health 正常，但 http://127.0.0.1:${PORT}/ 未返回前端页面 (当前状态: $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:${PORT}/))！${NC}"
+  tmux capture-pane -pt chess-native:server -S -20 2>/dev/null || true
 else
   echo -e "${RED}  -> [警告] 端口 ${PORT} 尚未检测到健康响应，请查看服务端输出:${NC}"
   tmux capture-pane -pt chess-native:server -S -15 2>/dev/null || true

@@ -15,8 +15,8 @@ RUN npm run build
 # Stage 2: Build Go Backend & Assemble Monolith
 FROM golang:1.22-alpine AS backend-builder
 WORKDIR /app
-COPY --from=frontend-builder /app/dist /app/go-server/dist
 COPY go-server/ /app/go-server/
+COPY --from=frontend-builder /app/dist /app/go-server/dist
 WORKDIR /app/go-server
 RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o mingju-single-app .
 
